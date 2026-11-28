@@ -77,23 +77,24 @@ if (result.errno !== 0) {
 
 ## 4. 命令一览
 
-| 命令                     | 作用                     | 网络   |
-| ------------------------ | ------------------------ | ------ |
-| `status installed`       | 驱动是否已加载           | 否     |
-| `status susfs_version`   | 运行中的 SuSFS 版本      | 否     |
-| `status reboot_required` | 是否需要重启             | 否     |
-| `status quick`           | 本机状态汇总             | 否     |
-| `mod release`            | 下载上游 release JSON    | **是** |
-| `mod update`             | 按给定 URL 安装更新      | **是** |
-| `mod version`            | 本地已安装版本           | 否     |
-| `mod clear-reboot`       | 清除重启标记             | 否     |
-| `mod upstream`           | 读取本次实际生效的更新源 | 否     |
-| `mod autoload`           | 读取开机自动加载开关状态 | 否     |
-| `mod autoload on\|off`   | 开启 / 关闭开机自动加载  | 否     |
-| `log tail [lines]`       | 读取日志尾部             | 否     |
-| `log clear`              | 清空日志                 | 否     |
-| `log level`              | 读取日志等级             | 否     |
-| `log set-level <LEVEL>`  | 设置日志等级             | 否     |
+| 命令                     | 作用                            | 网络   |
+| ------------------------ | ------------------------------- | ------ |
+| `status installed`       | 驱动是否已加载                  | 否     |
+| `status susfs_version`   | 运行中的 SuSFS 版本             | 否     |
+| `status reboot_required` | 是否需要重启                    | 否     |
+| `status quick`           | 本机状态汇总                    | 否     |
+| `mod release`            | 下载上游 release JSON           | **是** |
+| `mod update`             | 按给定 URL 安装更新             | **是** |
+| `mod install`            | 安装内核模块驱动（下载 + 校验） | **是** |
+| `mod version`            | 本地已安装版本                  | 否     |
+| `mod clear-reboot`       | 清除重启标记                    | 否     |
+| `mod upstream`           | 读取本次实际生效的更新源        | 否     |
+| `mod autoload`           | 读取开机自动加载开关状态        | 否     |
+| `mod autoload on\|off`   | 开启 / 关闭开机自动加载         | 否     |
+| `log tail [lines]`       | 读取日志尾部                    | 否     |
+| `log clear`              | 清空日志                        | 否     |
+| `log level`              | 读取日志等级                    | 否     |
+| `log set-level <LEVEL>`  | 设置日志等级                    | 否     |
 
 ## 5. 命令详情
 
@@ -174,6 +175,8 @@ ko_size=482304
 ### 5.6 `mod update <version> <url> <sha256>`
 
 根据调用方提供的资产进行安装：下载 `.ko`、校验 sha256、写入版本文件并创建重启标记。URL 必须以 `https://` 开头，sha256 必须为 64 位十六进制字符串。
+
+别名：`mod install <version> <url> <sha256>` 执行同一流程；WebUI 对强制下载使用 `mod install`，对更新流程使用 `mod update`，均为调用方解析后的资产。
 
 ```sh
 sh entry.sh mod update "<version>" "<url>" "<sha256>"
@@ -377,7 +380,7 @@ UPSTREAM_API='https://api.github.com/repos/inforcqb/susfs4ksu-lkm/releases/lates
 
 1. 状态卡使用 `status quick`，不进行网络请求，适合每次刷新时调用。
 2. 更新检测通过 `mod release` 与前端 `JSON.parse` 完成：使用 `tag_name` 与 `local_version` 比较，并使用 `gki_branch` / `kernel_version` 匹配资产名称 `susfs_guard_lkm-android<branch>-<kernel>.ko`。
-3. `mod update` 需要显式传入版本、URL 与 sha256。返回 0 仅表示文件安装完成，应向用户说明「重启后生效」，然后刷新状态卡并读取 `reboot_required`。
+3. `mod install` / `mod update` 需要显式传入版本、URL 与 sha256。返回 0 仅表示文件安装完成，应向用户说明「重启后生效」，然后刷新状态卡并读取 `reboot_required`。全新安装时驱动文件缺失属于正常状态，前端会按「有可用更新」处理并驱动下载。
 4. 日志面板使用 `log tail`，以纯文本渲染；清空后应立即重新获取。
 5. 修改日志等级后，应提示用户「下次执行生效」；当前日志不会立即变化。
 6. `exec()` 可能因 SELinux、权限或模块被禁用而直接失败，必须处理 `errno !== 0`。

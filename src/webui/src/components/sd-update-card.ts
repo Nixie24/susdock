@@ -7,7 +7,7 @@ type View = "available" | "busy" | "current" | "failed" | "idle" | "note";
 
 /*
  * 更新卡：只负责显示和发事件，具体请求由 sd-app 处理。
- * 事件：sd-check（开始检测）、sd-update（执行更新）
+ * 事件：sd-check（开始检测）、sd-update（执行更新）、sd-download（强制下载驱动）
  * 视图 DOM 全部来自 index.html，用 data-view 标记。
  * 动态文案传 Text 进来，存最近一份，换语言时重渲染。
  */
@@ -41,6 +41,9 @@ export class SdUpdateCard extends HTMLElement {
             else if (action === "update") {
                 this.emit("sd-update");
             }
+            else if (action === "download") {
+                this.emit("sd-download");
+            }
         });
     }
 
@@ -57,6 +60,13 @@ export class SdUpdateCard extends HTMLElement {
     setAvailable(version: string): void {
         requireElement(this, "[data-role=\"available-tag\"]").textContent = version;
         this.show("available");
+    }
+
+    // 驱动已装好时不再显示「下载驱动」，避免和「更新」重复
+    setDriverInstalled(installed: boolean): void {
+        for (const button of this.querySelectorAll<HTMLElement>("[data-role=\"download-driver\"]")) {
+            button.hidden = installed;
+        }
     }
 
     setCurrent(version: string): void {

@@ -6,38 +6,50 @@ MOD_ERR_DOWNLOAD=2
 MOD_ERR_HASH=3
 MOD_ERR_WRITE=4
 
-# Download and install an update (takes effect after reboot).
-# The WebUI parses the release JSON and passes the exact asset here, so the
-# shell never has to understand JSON.
-# Usage: mod_update <version> <url> <sha256>
+# Install the kernel module driver from an upstream release tuple (takes effect
+# after reboot). Downloads the .ko, verifies the sha256, records the installed
+# version and sets the reboot flag. The WebUI parses the release JSON, picks the
+# KMI-matching asset and passes version / url / sha256 here, so the shell never
+# has to understand JSON itself. This is the install path: on a fresh install
+# nothing is on disk yet, the driver has to be downloaded before boot.
+# Usage: mod_install <version> <url> <sha256>
 # Returns 0 on success, non-zero on failure
-mod_update() {
-    _up_ver="${1:-}"
-    _up_url="${2:-}"
-    _up_sha="${3:-}"
+mod_install() {
+    _in_ver="${1:-}"
+    _in_url="${2:-}"
+    _in_sha="${3:-}"
 
-    [ -n "$_up_ver" ] && [ -n "$_up_url" ] && [ -n "$_up_sha" ] || {
-        log ERROR "usage: mod update <version> <url> <sha256>"
+    [ -n "$_in_ver" ] && [ -n "$_in_url" ] && [ -n "$_in_sha" ] || {
+        log ERROR "usage: mod install <version> <url> <sha256>"
         return "$MOD_ERR_CHECK"
     }
 
-    case "$_up_url" in
+    case "$_in_url" in
         https://?*) ;;
         *)
-            log ERROR "invalid download url: $_up_url"
+            log ERROR "invalid download url: $_in_url"
             return "$MOD_ERR_CHECK"
             ;;
     esac
 
+    # The WebUI applies the mirror prefix in JS (upstream.ts withMirror());
+    # the install-time bootstrap has no JS in front of it, so apply the same
+    # rule here: only github.com asset URLs get the prefix.
+    case "$_in_url" in
+        https://github.com/*)
+            [ -n "$UPSTREAM_MIRROR" ] && _in_url="${UPSTREAM_MIRROR}${_in_url}"
+            ;;
+    esac
+
     # Accept upper case from callers, compare in lower case like sha256sum.
-    _up_sha=$(printf '%s' "$_up_sha" | tr '[:upper:]' '[:lower:]')
-    case "$_up_sha" in
+    _in_sha=$(printf '%s' "$_in_sha" | tr '[:upper:]' '[:lower:]')
+    case "$_in_sha" in
         *[!0-9a-f]*)
             log ERROR "invalid sha256"
             return "$MOD_ERR_HASH"
             ;;
     esac
-    [ "${#_up_sha}" -eq 64 ] || {
+    [ "${#_in_sha}" -eq 64 ] || {
         log ERROR "invalid sha256"
         return "$MOD_ERR_HASH"
     }
@@ -47,7 +59,7 @@ mod_update() {
         return "$MOD_ERR_WRITE"
     }
 
-    download "$_up_url" "$UPSTREAM_LOCAL_TARGET" || {
+    download "$_in_url" "$UPSTREAM_LOCAL_TARGET" || {
         log ERROR "download failed"
         return "$MOD_ERR_DOWNLOAD"
     }
@@ -57,13 +69,13 @@ mod_update() {
         return "$MOD_ERR_WRITE"
     }
 
-    _up_actual=$(sha256sum "$UPSTREAM_LOCAL_TARGET" 2> /dev/null | awk '{print $1}')
-    [ "$_up_actual" = "$_up_sha" ] || {
-        log ERROR "sha256 mismatch: expected=$_up_sha actual=$_up_actual"
+    _in_actual=$(sha256sum "$UPSTREAM_LOCAL_TARGET" 2> /dev/null | awk '{print $1}')
+    [ "$_in_actual" = "$_in_sha" ] || {
+        log ERROR "sha256 mismatch: expected=$_in_sha actual=$_in_actual"
         return "$MOD_ERR_HASH"
     }
 
-    echo "$_up_ver" > "$UPSTREAM_VERSION_FILE" || {
+    echo "$_in_ver" > "$UPSTREAM_VERSION_FILE" || {
         log ERROR "cannot write version file"
         return "$MOD_ERR_WRITE"
     }
@@ -74,13 +86,46 @@ mod_update() {
     }
 
     # 开关开启时同步副本，否则 post-fs-data.d 里还是上一版脚本。
-    # 失败只记一条警告：驱动已经装好，不能因此让更新整体失败。
+    # 失败只记一条警告：驱动已经装好，不能因此让安装整体失败。
     if autoload_enabled; then
         autoload_enable || log WARN "failed to refresh autoload script"
     fi
 
-    log INFO "update installed: $_up_ver (reboot to take effect)"
+    log INFO "install completed: $_in_ver (reboot to take effect)"
     return 0
+}
+
+# Install an update from an explicitly resolved upstream tuple (takes effect after
+# reboot). Kept as an alias of mod_install for the WebUI update flow; the forced
+# download path calls mod_install directly.
+# Usage: mod_update <version> <url> <sha256>
+# Returns 0 on success, non-zero on failure
+mod_update() {
+    mod_install "$@"
+}
+
+# Install the driver matching this device from the latest upstream release.
+# This is the install-time path used by customize.sh: a freshly installed module
+# has no .ko on disk, so fetch it right away instead of waiting for the WebUI.
+# The KMI is chosen from the running kernel (GKI branch + kernel version).
+# Usage: mod_bootstrap
+# Returns 0 on success, non-zero on failure
+mod_bootstrap() {
+    if [ -f "$UPSTREAM_LOCAL_TARGET" ]; then
+        log INFO "driver already installed, skip auto download"
+        return 0
+    fi
+
+    _bs_tuple=$(resolve_device_asset) || {
+        log ERROR "cannot resolve driver for this device"
+        return "$MOD_ERR_CHECK"
+    }
+
+    IFS='|' read -r _bs_ver _bs_sha _bs_url << EOF
+$_bs_tuple
+EOF
+
+    mod_install "$_bs_ver" "$_bs_url" "$_bs_sha"
 }
 
 # Get local installed version
@@ -151,6 +196,8 @@ mod_dispatch() {
     case "$_sub" in
         release) release_json "$@" ;;
         update) mod_update "$@" ;;
+        install) mod_install "$@" ;;
+        bootstrap) mod_bootstrap "$@" ;;
         version) mod_version "$@" ;;
         clear-reboot) mod_clear_reboot "$@" ;;
         upstream) mod_upstream "$@" ;;

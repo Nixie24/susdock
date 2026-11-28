@@ -15,8 +15,8 @@ Thanks also to the [SuSFS](https://github.com/simonpunk/susfs4ksu) and [KernelSU
 ## Usage
 
 1. Flash the module zip in KernelSU and reboot.
-2. Open the WebUI from the module card.
-3. Check for updates, install one, then reboot to apply it.
+2. Open the WebUI from the module card. The driver `.ko` is fetched from upstream automatically when the module has no driver yet, or use the «Download driver» button to force a download.
+3. Reboot to apply it.
 
 The WebUI covers status, updates, logs, log level and the update source.
 

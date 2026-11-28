@@ -3,7 +3,7 @@ import type { DictKey, Language } from "../i18n";
 import type { SdStatusCard } from "./sd-status-card";
 import type { SdUpdateCard } from "./sd-update-card";
 import type { SdUpstreamDialog } from "./sd-upstream-dialog";
-import { applyUpdate, checkUpdate, moduleVersion, readStatus } from "../api";
+import { applyUpdate, checkUpdate, downloadDriver, moduleVersion, readStatus } from "../api";
 import { messageOf } from "../errors";
 import { currentLanguage, languageLabel, LOCALES, msg, onLanguageChange, setLanguage, t } from "../i18n";
 import { notify } from "../notify";
@@ -36,6 +36,7 @@ function option(value: Language, text: string): HTMLOptionElement {
  * 页面结构全部写在 index.html，这里只绑事件、写数据。
  */
 export class SdApp extends HTMLElement {
+    private downloading = false;
     private pending: PendingUpdate | null = null;
     private ready = false;
 
@@ -71,6 +72,7 @@ export class SdApp extends HTMLElement {
         const update = requireElement<SdUpdateCard>(this, "sd-update-card");
         update.addEventListener("sd-check", () => void this.detectUpdate());
         update.addEventListener("sd-update", () => void this.installUpdate());
+        update.addEventListener("sd-download", () => void this.installDriver());
 
         const upstream = requireElement<SdUpstreamDialog>(this, "sd-upstream-dialog");
         requireElement<HTMLButtonElement>(this, "#upstream-open")
@@ -136,7 +138,17 @@ export class SdApp extends HTMLElement {
         const card = requireElement<SdStatusCard>(this, "sd-status-card");
 
         try {
-            card.setStatus(await readStatus());
+            const status = await readStatus();
+            card.setStatus(status);
+
+            requireElement<SdUpdateCard>(this, "sd-update-card")
+                .setDriverInstalled(status.koSize > 0);
+
+            // 驱动还没下载下来（全新安装、或手动删过）就自动拉一次，
+            // 用户不需要先刷状态再点更新。
+            if (status.koSize === 0) {
+                void this.installDriver();
+            }
         }
         catch (error) {
             const message = messageOf(error);
@@ -173,14 +185,59 @@ export class SdApp extends HTMLElement {
     }
 
     private async installUpdate(): Promise<void> {
-        if (this.pending === null) {
-            await this.detectUpdate();
-            if (this.pending === null) {
-                return;
-            }
+        if (this.downloading) {
+            return;
         }
 
-        const update = this.pending;
+        let update: PendingUpdate | null = this.pending;
+        if (update === null) {
+            await this.detectUpdate();
+            update = this.pending;
+        }
+        if (update === null) {
+            return;
+        }
+
+        await this.runDriverDownload(update);
+    }
+
+    /*
+     * 强制下载内核模块驱动：按当前设备自动选 KMI 匹配的 upstream 资产，
+     * 走和更新完全相同的安装流程（下载 -> 校验 -> 写版本 -> 重启标记）。
+     */
+    private async installDriver(): Promise<void> {
+        if (this.downloading) {
+            return;
+        }
+        this.downloading = true;
+
+        const card = requireElement<SdUpdateCard>(this, "sd-update-card");
+        card.setBusy(msg("update.busyDownload"));
+
+        try {
+            const result = await downloadDriver();
+
+            if (result.ok) {
+                this.pending = null;
+                await this.refreshStatus();
+                card.setNote(msg("update.done"));
+                notify(t("update.doneToast"));
+                return;
+            }
+
+            notify(t("update.failed"));
+            card.setFailed(msg(FAIL_REASONS[result.errno] ?? "update.scriptFailed"), result.log);
+        }
+        catch (error) {
+            card.setFailed(msg("update.downloadFailed", { message: messageOf(error) }), "");
+        }
+        finally {
+            this.downloading = false;
+        }
+    }
+
+    // 更新和强制下载走同一套安装流程：下载 -> 校验 -> 写版本 -> 重启标记。
+    private async runDriverDownload(update: PendingUpdate): Promise<void> {
         const card = requireElement<SdUpdateCard>(this, "sd-update-card");
         card.setBusy(msg("update.busyDownload"));
 
