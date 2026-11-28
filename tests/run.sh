@@ -280,11 +280,104 @@ test_update_refreshes_boot_script() {
     teardown
 }
 
+test_install_requires_args() {
+    setup
+
+    out=$(mod_call "mod_install; echo rc=\$?")
+    assert_contains "$out" "rc=1" "缺少参数应返回 1"
+
+    teardown
+}
+
+test_install_downloads_driver() {
+    setup
+    printf 'payload\n' > "$T/payload.ko"
+    SHA=$(sha256sum "$T/payload.ko" | awk '{print $1}')
+
+    mod_call "
+        download() { cp '$T/payload.ko' \"\$2\"; }
+        mod_install v9.9.9 'https://example.invalid/x.ko' '$SHA'
+    " > /dev/null
+
+    assert_exists "$T/data/module/mod/susfs_guard_lkm.ko" "mod install 应下载驱动"
+    assert_contains "$(cat "$T/data/module/mod/version")" "v9.9.9" "mod install 应写入版本"
+    assert_exists "$T/data/module/mod/reboot" "mod install 应创建重启标记"
+
+    teardown
+}
+
+test_resolve_device_asset() {
+    setup
+    printf '%s' '{"tag_name":"v9.9.9","assets":[{"name":"susfs_guard_lkm-android15-6.6.ko","digest":"sha256:abc123","browser_download_url":"https://example.invalid/x.ko"},{"name":"other.ko","digest":"sha256:0","browser_download_url":"https://example.invalid/other.ko"}]}' > "$T/release.json"
+
+    out=$(mod_call "
+        android_kernel_version() { echo 15; }
+        kernel_version() { echo 6.6; }
+        download() { cp '$T/release.json' \"\$2\"; }
+        resolve_device_asset
+        echo rc=\$?
+    ")
+    assert_contains "$out" "v9.9.9|abc123|https://example.invalid/x.ko" "应按 KMI 自动解析 tag/sha/url"
+    assert_contains "$out" "rc=0" "解析成功应返回 0"
+
+    teardown
+}
+
+test_bootstrap_installs_driver() {
+    setup
+    printf 'payload\n' > "$T/payload.ko"
+    SHA=$(sha256sum "$T/payload.ko" | awk '{print $1}')
+    printf '%s' "{\"tag_name\":\"v9.9.9\",\"assets\":[{\"name\":\"susfs_guard_lkm-android15-6.6.ko\",\"digest\":\"sha256:$SHA\",\"browser_download_url\":\"https://example.invalid/x.ko\"}]}" > "$T/release.json"
+
+    mod_call "
+        android_kernel_version() { echo 15; }
+        kernel_version() { echo 6.6; }
+        download() {
+            case \"\$1\" in
+                *api*) cp '$T/release.json' \"\$2\" ;;
+                *) cp '$T/payload.ko' \"\$2\" ;;
+            esac
+        }
+        mod_bootstrap
+    " > /dev/null
+
+    assert_exists "$T/data/module/mod/susfs_guard_lkm.ko" "首次安装应自动下载驱动"
+    assert_contains "$(cat "$T/data/module/mod/version")" "v9.9.9" "自动下载应写入版本"
+    assert_exists "$T/data/module/mod/reboot" "自动下载应设置重启标记"
+
+    teardown
+}
+
+test_bootstrap_skips_existing_driver() {
+    setup
+    : > "$T/data/module/mod/susfs_guard_lkm.ko"
+
+    out=$(mod_call "mod_bootstrap; echo rc=\$?")
+    assert_contains "$out" "rc=0" "已装驱动时应跳过自动下载"
+
+    teardown
+}
+
+test_customize_bootstraps_driver() {
+    setup
+    printf 'id=susdock\n' > "$T/module/module.prop"
+    printf '#!/bin/sh\necho "$*" > "%s/bootstrap.called"\n' "$T" > "$T/module/entry.sh"
+    chmod +x "$T/module/entry.sh"
+
+    MODPATH="$T/module" bash "$T/module/customize.sh" > /dev/null 2>&1
+    assert_contains "$(cat "$T/bootstrap.called")" "mod bootstrap" "安装后应自动拉驱动"
+
+    teardown
+}
+
 test_customize_refresh() {
     setup
     mkdir -p "$T/data/post-fs-data.d"
     # 安装时 module.prop 已由构建脚本渲染，这里补一份
     printf 'id=susdock\n' > "$T/module/module.prop"
+    # 安装钩子会拉驱动；这里用桩替代，避免测试访问网络
+    printf '#!/bin/sh\nexit 0\n' > "$T/module/entry.sh"
+    chmod +x "$T/module/entry.sh"
 
     # 开关未开启：不创建
     MODPATH="$T/module" bash "$T/module/customize.sh" > /dev/null 2>&1
@@ -330,6 +423,12 @@ for test in \
     test_update_requires_args \
     test_update_rejects_bad_sha \
     test_update_refreshes_boot_script \
+    test_install_requires_args \
+    test_install_downloads_driver \
+    test_resolve_device_asset \
+    test_bootstrap_installs_driver \
+    test_bootstrap_skips_existing_driver \
+    test_customize_bootstraps_driver \
     test_customize_refresh \
     test_uninstall_cleanup; do
     "$test"

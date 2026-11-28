@@ -77,23 +77,24 @@ Every call goes through these checks first:
 
 ## 4. Command overview
 
-| Command                  | Purpose                            | Network |
-| ------------------------ | ---------------------------------- | ------- |
-| `status installed`       | Whether the driver is loaded       | No      |
-| `status susfs_version`   | Running SuSFS version              | No      |
-| `status reboot_required` | Whether a reboot is required       | No      |
-| `status quick`           | Local status summary               | No      |
-| `mod release`            | Download the upstream release JSON | **Yes** |
-| `mod update`             | Install an update from a given URL | **Yes** |
-| `mod version`            | Locally installed version          | No      |
-| `mod clear-reboot`       | Clear the reboot flag              | No      |
-| `mod upstream`           | Show the effective update source   | No      |
-| `mod autoload`           | Read the boot autoload toggle      | No      |
-| `mod autoload on\|off`   | Enable / disable boot autoload     | No      |
-| `log tail [lines]`       | Read the end of the log            | No      |
-| `log clear`              | Clear the log                      | No      |
-| `log level`              | Read the log level                 | No      |
-| `log set-level <LEVEL>`  | Set the log level                  | No      |
+| Command                  | Purpose                                              | Network |
+| ------------------------ | ---------------------------------------------------- | ------- |
+| `status installed`       | Whether the driver is loaded                         | No      |
+| `status susfs_version`   | Running SuSFS version                                | No      |
+| `status reboot_required` | Whether a reboot is required                         | No      |
+| `status quick`           | Local status summary                                 | No      |
+| `mod release`            | Download the upstream release JSON                   | **Yes** |
+| `mod update`             | Install an update from a given URL                   | **Yes** |
+| `mod install`            | Install the kernel module driver (download + verify) | **Yes** |
+| `mod version`            | Locally installed version                            | No      |
+| `mod clear-reboot`       | Clear the reboot flag                                | No      |
+| `mod upstream`           | Show the effective update source                     | No      |
+| `mod autoload`           | Read the boot autoload toggle                        | No      |
+| `mod autoload on\|off`   | Enable / disable boot autoload                       | No      |
+| `log tail [lines]`       | Read the end of the log                              | No      |
+| `log clear`              | Clear the log                                        | No      |
+| `log level`              | Read the log level                                   | No      |
+| `log set-level <LEVEL>`  | Set the log level                                    | No      |
 
 ## 5. Command details
 
@@ -178,6 +179,8 @@ On download failure, stderr contains `[ERROR] failed to fetch release info`. The
 ### 5.6 `mod update <version> <url> <sha256>`
 
 Installs the asset supplied by the caller: downloads the `.ko`, verifies the sha256, writes the version file, and creates the reboot flag. The URL must start with `https://` and the sha256 must be 64 hex characters.
+
+Alias: `mod install <version> <url> <sha256>` runs the same routine; the WebUI uses `mod install` for the forced download and `mod update` for the update flow, both with a caller-resolved asset.
 
 ```sh
 sh entry.sh mod update "<version>" "<url>" "<sha256>"
@@ -381,7 +384,7 @@ UPSTREAM_API='https://api.github.com/repos/inforcqb/susfs4ksu-lkm/releases/lates
 
 1. Use `status quick` for the status card; it is offline and cheap enough for every refresh.
 2. Update detection is `mod release` + frontend `JSON.parse`: compare `tag_name` with `local_version`, and match the asset name `susfs_guard_lkm-android<branch>-<kernel>.ko` using `gki_branch` / `kernel_version`.
-3. `mod update` needs explicit version, URL and sha256. Exit code 0 only means the file is installed — make clear that it takes effect after reboot, then refresh the status card to read `reboot_required`.
+3. `mod install` / `mod update` need explicit version, URL and sha256. Exit code 0 only means the file is installed — make clear that it takes effect after reboot, then refresh the status card to read `reboot_required`. A missing driver on a fresh install is not an error state: the WebUI treats it as an available update and drives the download.
 4. Render the log panel from `log tail` as plain text, and refetch immediately after clearing.
 5. After changing the log level, tell the user it applies to the next run; the current log does not change immediately.
 6. `exec()` can fail outright due to SELinux, permissions or a disabled module; `errno !== 0` must be handled.

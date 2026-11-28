@@ -245,6 +245,33 @@ export async function applyUpdate(update: PendingUpdate): Promise<UpdateResult> 
 }
 
 /*
+ * 强制下载内核模块驱动：按本机自动选 upstream 资产（Android GKI 分支 +
+ * 内核版本，即 KMI 匹配），再走和更新完全一样的安装流程。
+ * 用于全新安装后自动拉驱动，以及手动「重新下载」按钮。
+ */
+export async function downloadDriver(): Promise<UpdateResult> {
+    const release = await fetchRelease();
+    const status = await readStatus();
+
+    const asset = pickAsset(release, status);
+    if (asset === null) {
+        const branch = status.gkiBranch === "" ? status.android : status.gkiBranch;
+        throw new Error(t("api.noAsset", { branch, kernel: status.kernel }));
+    }
+
+    const sha256 = sha256Of(asset);
+    if (sha256 === "") {
+        throw new Error(t("api.noSha"));
+    }
+
+    return applyUpdate({
+        version: release.tag,
+        url: withMirror(asset.url),
+        sha256,
+    });
+}
+
+/*
  * 开机加载开关的状态就是 post-fs-data.d/ 里有没有本模块的脚本，
  * 所以每次都问后端，不在前端缓存。
  */
